@@ -18,8 +18,14 @@ endif
 binaries:
 	@SRCROOT="$(CURDIR)" sh Horos/Scripts/Horos/Unzip.sh > /dev/null
 
+# xcodebuild runs with a minimal, stable environment: the third-party build scripts
+# hash their whole environment to decide whether to rebuild, so terminal or session
+# variables would otherwise rebuild every library when you build from another shell.
+XCODEBUILD_ENV = env -i HOME="$(HOME)" PATH="$(PATH)" USER="$(USER)" TMPDIR="$(TMPDIR)" LANG=en_US.UTF-8 \
+	CMAKE_POLICY_VERSION_MINIMUM="$(CMAKE_POLICY_VERSION_MINIMUM)" $(if $(DEVELOPER_DIR),DEVELOPER_DIR="$(DEVELOPER_DIR)")
+
 Horos: binaries
-	xcodebuild -project "Horos.xcodeproj" -scheme Horos -configuration "$(CONFIG)" -derivedDataPath "$(DERIVED_DATA)" $(SIGNING)
+	$(XCODEBUILD_ENV) xcodebuild -project "Horos.xcodeproj" -scheme Horos -configuration "$(CONFIG)" -derivedDataPath "$(DERIVED_DATA)" $(SIGNING)
 
 clean:
 	@rm -rf ./build

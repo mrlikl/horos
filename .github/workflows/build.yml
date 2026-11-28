@@ -100,11 +100,10 @@ jobs:
           key: thirdparty-${{ matrix.runner }}-${{ matrix.xcode }}-${{ env.CONFIG }}-${{ steps.key.outputs.deps }}
 
       - name: Build
-        # A minimal environment: the third-party scripts hash the environment
-        # to decide whether to rebuild, and CI variables change on every run.
+        # make runs xcodebuild in a minimal environment (see Makefile), so CI variables
+        # and the per-boot Metal toolchain path don't invalidate the cached libraries.
         run: |
-          env -i HOME="$HOME" PATH="$PATH" USER="$USER" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 \
-            make ADHOC=1 CONFIG="$CONFIG" 2>&1 | tee build.log | grep -E '(error|warning: .*deprecated|\*\* BUILD)' | tail -200
+          make ADHOC=1 CONFIG="$CONFIG" 2>&1 | tee build.log | grep -E '(error|warning: .*deprecated|\*\* BUILD|^Rebuilding)' | tail -200
           test "${PIPESTATUS[0]}" -eq 0
 
       - name: Smoke test
