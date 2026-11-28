@@ -5,34 +5,28 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 
-window_xibs=(
-    Horos/Resources/en.lproj/Viewer.xib
-    Horos/Resources/ja-JP.lproj/Viewer.xib
-    Horos/Resources/en.lproj/SR.xib
-    Horos/Resources/ja-JP.lproj/SR.xib
-    Horos/Resources/en.lproj/Endoscopy.xib
-    Horos/Resources/ja-JP.lproj/Endoscopy.xib
-    Horos/Resources/en.lproj/CPR.xib
-    Horos/Resources/ja-JP.lproj/CPR.xib
-    Horos/Resources/en.lproj/MPR.xib
-    Horos/Resources/ja-JP.lproj/MPR.xib
-    Horos/Resources/en.lproj/OrthogonalMPR.xib
-    Horos/Resources/ja-JP.lproj/OrthogonalMPR.xib
-    Horos/Resources/en.lproj/VR.xib
-    Horos/Resources/ja-JP.lproj/VR.xib
-    Horos/Resources/en.lproj/PETCT.xib
-    Horos/Resources/ja-JP.lproj/PETCT.xib
-)
-
-for relative_path in "${window_xibs[@]}"; do
-    xib="$repo_root/$relative_path"
+# Every xib, not a hand-kept list: a window added later must not reintroduce it.
+xib_count=0
+while IFS= read -r -d '' xib; do
+    relative_path="${xib#"$repo_root"/}"
     xmllint --noout "$xib"
 
     if grep -q 'texturedBackground="YES"' "$xib"; then
-        echo "error: textured window style is forbidden in $relative_path" >&2
+        echo "error: textured window style is forbidden in $relative_path (deprecated; crashes NSSlider toolbars on macOS 27)" >&2
         exit 1
     fi
-done
+    xib_count=$((xib_count + 1))
+done < <(find "$repo_root/Horos" "$repo_root/Preference Panes" -name '*.xib' -print0)
+
+if [ "$xib_count" -eq 0 ]; then
+    echo "error: no xib files found under $repo_root" >&2
+    exit 1
+fi
+
+if grep -rqE 'NSWindowStyleMaskTexturedBackground|NSTexturedBackgroundWindowMask' --include='*.m' --include='*.mm' "$repo_root/Horos/Sources"; then
+    echo "error: textured window style is forbidden in Horos/Sources" >&2
+    exit 1
+fi
 
 viewer_controller="$repo_root/Horos/Sources/ViewerController.m"
 if grep -E -q 'setImage: *\[NSImage imageNamed: *(Play|Pause)ToolbarItemIdentifier\]' "$viewer_controller"; then
