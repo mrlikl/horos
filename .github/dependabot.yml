@@ -1,0 +1,9 @@
+# Keeps the pinned GitHub Actions in .github/workflows current.
+# Submodules (VTK, ITK, DCMTK, ...) are deliberately not included: bumping them
+# needs a human, because the build scripts patch them for each toolchain.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
