@@ -5,7 +5,9 @@ export PATH="$PATH:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin/"
 path="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )/$(basename "${BASH_SOURCE[0]}")"
 cd "$TARGET_NAME"; pwd
 
-env=$(env|sort|grep -v 'LLBUILD_BUILD_ID=\|LLBUILD_LANE_ID=\|LLBUILD_TASK_ID=\|Apple_PubSub_Socket_Render=\|DISPLAY=\|SHLVL=\|SSH_AUTH_SOCK=\|SECURITYSESSIONID=')
+# The Metal toolchain is mounted at a random path on every boot (MetalToolchain-vX.Y.Z.<random>):
+# normalize it, or every reboot and every CI run rebuilds all third-party libraries.
+env=$(env|sort|grep -v 'LLBUILD_BUILD_ID=\|LLBUILD_LANE_ID=\|LLBUILD_TASK_ID=\|Apple_PubSub_Socket_Render=\|DISPLAY=\|SHLVL=\|SSH_AUTH_SOCK=\|SECURITYSESSIONID='|sed -E 's#(MetalToolchain-v[0-9.]+)\.[A-Za-z0-9]+/#\1/#g')
 hash="$(git describe --always --tags --dirty) $(md5 -q "$path")-$(md5 -qs "$env")"
 
 set -e; set -o xtrace; set -o pipefail
@@ -35,12 +37,12 @@ mkdir -p "$cmake_dir"
 
 cd "$cmake_dir"
 set +e
-rsync -a --delete "$source_dir/" . 2>&1 | tee "$cmake_dir/rsync.log"
-rsync_status=${PIPESTATUS[0]}
+ditto "$source_dir" . 2>&1 | tee "$cmake_dir/copy.log"
+copy_status=${PIPESTATUS[0]}
 set -e
-if [ $rsync_status -ne 0 ]; then
-    echo "OpenSSL rsync failed with exit code $rsync_status" >&2
-    exit $rsync_status
+if [ $copy_status -ne 0 ]; then
+    echo "OpenSSL copy failed with exit code $copy_status" >&2
+    exit $copy_status
 fi
 
 export CC=clang
@@ -84,6 +86,12 @@ if [ -z "$arch" ]; then
     arch="$NATIVE_ARCH_ACTUAL"
 fi
 
+# The copy above mirrors the whole submodule working tree, so a Makefile left
+# behind by an in-tree ./Configure would come along with it. Drop the generated
+# files first: the tolerance below must only ever accept a Makefile that this
+# run produced.
+rm -f "$cmake_dir/Makefile" "$cmake_dir/configdata.pm"
+
 set +e
 if [ "$CONFIGURATION" = 'Debug' ]; then
     ./Configure "${configure_args[@]}" debug-darwin64-$arch-cc no-shared no-engine no-tests 2>&1 | tee "$cmake_dir/configure.log"
@@ -94,8 +102,14 @@ else
 fi
 set -e
 if [ $configure_status -ne 0 ]; then
-    echo "OpenSSL ./Configure failed with exit code $configure_status" >&2
-    exit $configure_status
+    if [ -f "$cmake_dir/Makefile" ]; then
+        # ./Configure exits non-zero while still generating a usable Makefile when
+        # it cannot write its own build metadata under xcodebuild's sandbox.
+        echo "OpenSSL ./Configure returned exit code $configure_status but Makefile was created, continuing..." >&2
+    else
+        echo "OpenSSL ./Configure failed with exit code $configure_status" >&2
+        exit $configure_status
+    fi
 fi
 
 echo "$hash" > "$cmake_dir/.cmakehash"

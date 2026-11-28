@@ -367,6 +367,16 @@ static BOOL protectedReentryWindowDidResize = NO;
 	{
 		if(/*!Button() && */windowIsMovedByTheUserO == YES && dontEnterMagneticFunctions == NO && [[NSUserDefaults standardUserDefaults] boolForKey:@"MagneticWindows"] && NSIsEmptyRect( savedWindowsFrameO) == NO)
 		{
+            // The window server now reports moves continuously during a live drag. Snapping
+            // here (a blocking animation) fought the mouse, and across screens of different
+            // sizes the window kept jumping and resizing. Snap once, after the button is released.
+            if( [NSEvent pressedMouseButtons] != 0)
+            {
+                [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(magneticSnapAfterDrag) object: nil];
+                [self performSelector: @selector(magneticSnapAfterDrag) withObject: nil afterDelay: 0.1];
+                return;
+            }
+
 			if( GetCurrentButtonState() == 0) windowIsMovedByTheUserO = NO;
 			
 			NSEnumerator	*e;
@@ -501,6 +511,20 @@ static BOOL protectedReentryWindowDidResize = NO;
 			}
 		}
 	}
+}
+
+- (void) magneticSnapAfterDrag
+{
+    if( [NSEvent pressedMouseButtons] != 0) // still dragging
+    {
+        [self performSelector: @selector(magneticSnapAfterDrag) withObject: nil afterDelay: 0.1];
+        return;
+    }
+
+    if( [self windowWillClose] || [[self window] isVisible] == NO)
+        return;
+
+    [self windowDidMove: nil];
 }
 
 - (void) dealloc

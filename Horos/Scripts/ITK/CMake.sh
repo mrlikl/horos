@@ -5,7 +5,9 @@ export PATH="$PATH:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin/"
 path="$( cd "$(dirname "${BASH_SOURCE[0]}")" && pwd )/$(basename "${BASH_SOURCE[0]}")"
 cd "$TARGET_NAME"; pwd
 
-env=$(env|sort|grep -v 'LLBUILD_BUILD_ID=\|LLBUILD_LANE_ID=\|LLBUILD_TASK_ID=\|Apple_PubSub_Socket_Render=\|DISPLAY=\|SHLVL=\|SSH_AUTH_SOCK=\|SECURITYSESSIONID=')
+# The Metal toolchain is mounted at a random path on every boot (MetalToolchain-vX.Y.Z.<random>):
+# normalize it, or every reboot and every CI run rebuilds all third-party libraries.
+env=$(env|sort|grep -v 'LLBUILD_BUILD_ID=\|LLBUILD_LANE_ID=\|LLBUILD_TASK_ID=\|Apple_PubSub_Socket_Render=\|DISPLAY=\|SHLVL=\|SSH_AUTH_SOCK=\|SECURITYSESSIONID='|sed -E 's#(MetalToolchain-v[0-9.]+)\.[A-Za-z0-9]+/#\1/#g')
 hash="$(git describe --always --tags --dirty) $(md5 -q "$path")-$(md5 -qs "$env")"
 
 set -e; set -o xtrace
@@ -34,6 +36,8 @@ rm -Rf "$cmake_dir.tmp" "$install_dir.tmp"
 mkdir -p "$cmake_dir"; cd "$cmake_dir"
 
 args=("$PROJECT_DIR/$TARGET_NAME") # -G Xcode
+# ITK also vendors the old libpng <fp.h> guard affected by TARGET_OS_MAC.
+cfs=( -include math.h )
 cxxfs=( -fvisibility=default )
 lfs=() # linker flags
 args+=(-DITK_USE_64BITS_IDS=ON)
@@ -44,6 +48,10 @@ args+=(-DBUILD_TESTING=OFF)
 args+=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5)
 args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET")
 args+=(-DCMAKE_OSX_ARCHITECTURES="$ARCHS")
+
+# ITK's bundled zlib treats TARGET_OS_MAC as the classic Mac toolchain and
+# defines fdopen away before modern SDK headers declare it.  Use macOS libz.
+args+=(-DITK_USE_SYSTEM_ZLIB=ON)
 
 args+=(-DITK_BUILD_DEFAULT_MODULES=OFF)
 args+=(-DModule_ITKIOImageBase=ON)
@@ -77,6 +85,10 @@ fi
 if [ ${#cxxfs[@]} -ne 0 ]; then
     cxxfss="${cxxfs[@]}"
     args+=(-DCMAKE_CXX_FLAGS="$cxxfss")
+fi
+if [ ${#cfs[@]} -ne 0 ]; then
+    cfss="${cfs[@]}"
+    args+=(-DCMAKE_C_FLAGS="$cfss")
 fi
 
 if [ ${#lfs[@]} -ne 0 ]; then

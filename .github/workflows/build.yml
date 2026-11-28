@@ -1,0 +1,137 @@
+# Builds Horos and smoke-tests it on the current and newest macOS / Xcode
+# images GitHub provides.
+#
+# Why: Horos broke on nearly every macOS release (Catalina, Big Sur, Apple
+# Silicon, macOS 26, macOS 27), and users found out after the release. GitHub
+# publishes runner images for upcoming Xcode versions as public previews
+# around WWDC (June). Building and launching the app there, on a schedule,
+# surfaces the next break about three months before users hit it.
+#
+# Yearly upkeep: when GitHub announces an `xcode-NN` preview image, add it to
+# the matrix with `experimental: true`. Drop it to `false` once it is GA, and
+# retire the oldest entry.
+
+name: Build
+
+on:
+  push:
+    branches: [horos]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # weekly: picks up runner image and Xcode updates
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ./test-data/macos-27-compatibility-check.sh
+
+  build:
+    needs: lint
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS 26 / Xcode 26.6
+            runner: macos-26
+            xcode: "26.6"
+            experimental: false
+          - name: macOS 27 / Xcode 27.2
+            runner: xcode-27
+            xcode: "27.2"
+            experimental: false
+          # Newest Xcode installed on the image, betas included: an early
+          # warning lane that is allowed to fail.
+          - name: macOS 27 / newest Xcode
+            runner: xcode-27
+            xcode: newest
+            experimental: true
+    env:
+      CONFIG: Release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Top-level submodules only: the nested ones (GDCM test data,
+          # OpenSSL's test harnesses) are not needed to build and are large.
+          submodules: true
+          lfs: true
+
+      - name: Select Xcode
+        run: |
+          if [ "${{ matrix.xcode }}" = newest ]; then
+            xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          else
+            xcode="/Applications/Xcode_${{ matrix.xcode }}.app"
+          fi
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          sw_vers
+          uname -m
+
+      - name: Install build tools
+        run: brew install cmake pkg-config git-lfs
+
+      - name: Third-party cache key
+        id: key
+        run: |
+          # The third-party libraries (VTK, ITK, DCMTK, GDCM, ...) take most of
+          # the build time; they only change with their submodule pin, their
+          # build script or the toolchain.
+          echo "deps=$(
+            { git submodule status; find Horos/Scripts -type f -print0 | sort -z | xargs -0 shasum; xcodebuild -version; } | shasum | cut -c1-16
+          )" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/Build/Intermediates.noindex
+          key: thirdparty-${{ matrix.runner }}-${{ matrix.xcode }}-${{ env.CONFIG }}-${{ steps.key.outputs.deps }}
+
+      - name: Build
+        # make runs xcodebuild in a minimal environment (see Makefile), so CI variables
+        # and the per-boot Metal toolchain path don't invalidate the cached libraries.
+        run: |
+          make ADHOC=1 CONFIG="$CONFIG" 2>&1 | tee build.log | grep -E '(error|warning: .*deprecated|\*\* BUILD|^Rebuilding)' | tail -200
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Smoke test
+        env:
+          SMOKE_OUT: ${{ runner.temp }}/smoke
+          SMOKE_SCREENSHOTS: "1"
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pydicom numpy
+          "$RUNNER_TEMP/venv/bin/python" test-data/make-phantom.py "$RUNNER_TEMP/phantom"
+          ./test-data/dicom-samples/download.sh
+          ./test-data/smoke-test.sh "build/Build/Products/$CONFIG/Horos.app" \
+            test-data/dicom-samples "$RUNNER_TEMP/phantom"
+
+      - name: Package
+        if: always()
+        run: |
+          mkdir -p dist
+          [ -d "build/Build/Products/$CONFIG/Horos.app" ] &&
+            ditto -c -k --keepParent "build/Build/Products/$CONFIG/Horos.app" "dist/Horos-adhoc-${{ matrix.runner }}-${{ matrix.xcode }}.zip" || true
+          cp build.log dist/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: horos-${{ matrix.runner }}-${{ matrix.xcode }}
+          path: |
+            dist/
+            ${{ runner.temp }}/smoke/
+          retention-days: 14
+          if-no-files-found: ignore
